@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASCII Cherry Blossom</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #050206;
+      color: #f8e8ef;
+      font-family: 'Inter', sans-serif;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .glass-panel {
+      background: rgba(14, 7, 16, 0.68);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 192, 214, 0.16);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+    }
+
+    .control-btn {
+      transition: all 0.2s ease;
+    }
+
+    .control-btn:hover {
+      background: rgba(255, 182, 208, 0.18);
+      border-color: rgba(255, 182, 208, 0.45);
+      transform: translateY(-1px);
+    }
+
+    .control-btn:active {
+      transform: translateY(0px) scale(0.98);
+    }
+  </style>
+</head>
+<body class="relative select-none">
+
+  <!-- Full-viewport responsive animation canvas -->
+  <canvas id="sakuraCanvas"></canvas>
+
+  <!-- Subtle top title badge & meteor countdown -->
+  <header class="pointer-events-none fixed top-4 left-4 right-4 flex items-center justify-between gap-2 z-10">
+    <div class="glass-panel rounded-full px-3.5 py-1.5 flex items-center gap-2">
+      <span id="statusDot" class="inline-block w-2 h-2 rounded-full bg-pink-300 shadow-[0_0_8px_#f9a8d4]"></span>
+      <span class="mono text-xs sm:text-sm tracking-wide text-pink-100/90">sakura.3d.ascii</span>
+    </div>
+    <div class="glass-panel rounded-full px-3.5 py-1.5 text-xs text-pink-100/85 mono flex items-center gap-2">
+      <span id="meteorHud">☄ 流星 2s</span>
+      <span class="hidden md:inline text-pink-200/50">｜拖曳旋轉 3D 視角</span>
+    </div>
+  </header>
+
+  <!-- Minimal floating controls at bottom center -->
+  <div class="fixed bottom-5 left-1/2 -translate-x-1/2 z-10 flex flex-wrap justify-center items-center gap-1.5 sm:gap-2.5 glass-panel rounded-2xl px-2.5 py-2 sm:px-4 sm:py-2.5 max-w-[96vw]">
+    <button id="replayBtn" class="control-btn mono text-[11px] sm:text-sm px-2.5 sm:px-3 py-1.5 rounded-xl bg-pink-300/10 border border-pink-300/25 text-pink-100 whitespace-nowrap cursor-pointer">
+      ↺ 重播
+    </button>
+    <button id="orbitBtn" class="control-btn mono text-[11px] sm:text-sm px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/5 border border-white/15 text-pink-100/90 whitespace-nowrap cursor-pointer">
+      旋轉: 開
+    </button>
+    <button id="snowBtn" class="control-btn mono text-[11px] sm:text-sm px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/5 border border-white/15 text-pink-100/90 whitespace-nowrap cursor-pointer">
+      雪量: 多
+    </button>
+    <button id="breezeBtn" class="control-btn mono text-[11px] sm:text-sm px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/5 border border-white/15 text-pink-100/90 whitespace-nowrap cursor-pointer">
+      微風: 柔
+    </button>
+    <button id="themeBtn" class="control-btn mono text-[11px] sm:text-sm px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/5 border border-white/15 text-pink-100/90 whitespace-nowrap cursor-pointer">
+      色調: 櫻粉
+    </button>
+  </div>
+
+  <script>
+    /**
+     * 3D Volumetric ASCII Tree Animation
+     * Renders a genuinely three-dimensional ASCII tree with:
+     *  - True (x, y, z) world coordinates, perspective projection, and painter's Z-sorting
+     *  - Offscreen pre-baked ASCII glyph sprite atlas (60 FPS even with 4,000+ glyphs)
+     *  - Thick tapered 3D cylindrical trunk, flared roots, and tall upper leader boughs
+     *  - Multi-tiered billowing volumetric foliage shaded with key light + Ambient Occlusion
+     *  - Perspective undulating ASCII ground floor with soft cast shadow
+     *  - Abundant 3D heavenly snow (no distracting 4-point cross sparkles)
+     *  - Luminous shooting star streaking diagonally across the sky strictly every 10 seconds
+     *  - Interactive 360° drag rotation, wheel/pinch zoom, and Sakura / Amber Gold themes
+     */
+    (function () {
+      const canvas = document.getElementById('sakuraCanvas');
+      const ctx = canvas.getContext('2d');
+
+      const replayBtn = document.getElementById('replayBtn');
+      const orbitBtn = document.getElementById('orbitBtn');
+      const snowBtn = document.getElementById('snowBtn');
+      const breezeBtn = document.getElementById('breezeBtn');
+      const themeBtn = document.getElementById('themeBtn');
+      const meteorHud = document.getElementById('meteorHud');
+      const statusDot = document.getElementById('statusDot');
+
+      // High-contrast glyph set graded for volumetric ASCII readability
+      const ATLAS_CHARS = [
+        'X', 'Y', 'V', '%', '#', '0', '@', 'x', 'y', 'v',
+        'a', 'e', 's', 'o', 'n', 'u', 'c', 'r', 'i', ':',
+        '.', '-', '=', '~', '|', '/', '\\', 'I', '*', '+', '°'
+      ];
+      const CHAR_INDEX = {};
+      ATLAS_CHARS.forEach((ch, idx) => { CHAR_INDEX[ch] = idx; });
+
+      // Material character pools ordered bright -> dark
+      const FOLIAGE_BRIGHT = ['X', 'Y', 'V', '%', '#', '0', '@'];
+      const FOLIAGE_MID = ['x', 'y', 'v', 'a', 'e', 's', 'o', 'n', 'u'];
+      const FOLIAGE_DARK = ['c', 'r', 'i', ':', '.', '-', '~'];
+      const BARK_CHARS = ['|', 'I', '/', '\\', 'r', 'x', ':', 'i', '='];
+      const GROUND_CHARS = ['-', '=', '~', 'x', 'r', 'o', 'c', 'v', 'y', ':', '/', '\\'];
+      const SNOW_CHARS = ['.', '*', 'o', 'v', '+', '°', '~'];
+      const METEOR_CHARS = ['*', '.', '+', '°', 'x'];
+
+      // Theme palettes inspired by volumetric directional lighting (deep crevices -> glowing crown crest)
+      const THEMES = {
+        sakura: {
+          label: '櫻粉',
+          dotColor: '#f9a8d4',
+          dotShadow: '0 0 8px #f9a8d4',
+          bgCenter: 'rgba(110, 32, 68, 0.24)',
+          bgEdge: '#040104',
+          auraColor: 'rgba(255, 165, 200, 0.14)',
+          meteorColor: '255, 224, 240',
+          foliage: [
+            '#290d1b', '#3d1428', '#561c38', '#73274a',
+            '#94355f', '#b54976', '#d16590', '#e583a9',
+            '#f2a4c2', '#f9c5d9', '#ffe1ec', '#ffffff'
+          ],
+          bark: [
+            '#241214', '#381d1d', '#4f2926', '#693832',
+            '#82493f', '#9c5d50', '#b87664', '#d49a86'
+          ],
+          ground: [
+            '#210c14', '#381420', '#542031', '#733043', '#99485f', '#c9778f'
+          ],
+          snow: [
+            '#7d6272', '#b999ac', '#e8d5e1', '#ffffff'
+          ]
+        },
+        gold: {
+          label: '琥珀金',
+          dotColor: '#f2ca7e',
+          dotShadow: '0 0 8px #f2ca7e',
+          bgCenter: 'rgba(115, 58, 18, 0.24)',
+          bgEdge: '#030201',
+          auraColor: 'rgba(245, 185, 95, 0.13)',
+          meteorColor: '255, 240, 200',
+          foliage: [
+            '#290f07', '#3f190b', '#592711', '#743716',
+            '#8f4b1d', '#aa6327', '#c27e35', '#d59a49',
+            '#e4b663', '#efd084', '#f8e6b4', '#fff9e6'
+          ],
+          bark: [
+            '#200e08', '#33180d', '#492514', '#63341c',
+            '#7e4626', '#9a5d34', '#b87947', '#d8a26d'
+          ],
+          ground: [
+            '#240b06', '#3d140a', '#5c2110', '#7c3217', '#a24a23', '#cf7339'
+          ],
+          snow: [
+            '#7d6b58', '#b8a287', '#e6d7bf', '#fffbf0'
+          ]
+        }
+      };
+
+      // Atlas layout constants
+      const ATLAS_CELL = 24;
+      const ROW_FOLIAGE = 0;   // 12 rows (0..11)
+      const ROW_BARK = 12;     // 8 rows  (12..19)
+      const ROW_GROUND = 20;   // 6 rows  (20..25)
+      const ROW_SNOW = 26;     // 4 rows  (26..29)
+      const ATLAS_ROWS = 30;
+      const atlasCanvas = document.createElement('canvas');
+      const atlasCtx = atlasCanvas.getContext('2d');
+
+      // Simulation & UI state
+      let width = 0;
+      let height = 0;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let isCompact = false;
+      let time = 0;
+      let lastTimestamp = 0;
+      let growthProgress = 0; // 0 -> 1
+
+      let themeKey = 'sakura'; // 'sakura' | 'gold'
+      let autoOrbit = true;
+      let heavySnow = true;
+      let breezeMode = 1; // 0: Calm, 1: Soft, 2: Gusty
+      const breezeLabels = ['靜', '柔', '強'];
+      const breezeMultipliers = [0.25, 0.85, 2.0];
+
+      // 3D Camera state (yaw rotates freely 360°, pitch tilts gently)
+      let yaw = 0.08;
+      let targetYaw = 0.08;
+      let pitch = 0.08;
+      let targetPitch = 0.08;
+      let zoom = 1.0;
+      let targetZoom = 1.0;
+
+      // Pointer & multi-touch interaction state
+      const activePointers = new Map();
+      let isDragging = false;
+      let dragLastX = 0;
+      let dragLastY = 0;
+      let prevPinchDist = null;
+      let dragIdleTime = 0;
+      let pointerWind = 0;
+
+      // Pooled scene buffers
+      let staticPoints = [];
+      let snowParticles = [];
+      let stars = [];
+      const renderQueue = [];
+
+      // Shooting star state (first meteor at ~2s for immediate preview, then every 10s)
+      const METEOR_INTERVAL = 10.0;
+      let meteorTimer = 2.0;
+      let activeMeteor = null;
+      const meteorEmbers = [];
+      let lastHudText = '';
+
+      // Seeded PRNG (mulberry32) so tree sculpture stays cohesive across resizes
+      let rngState = 20260419;
+
+      function resetRandom(seed) {
+        rngState = seed >>> 0;
+      }
+
+      function random() {
+        rngState = (rngState + 0x6D2B79F5) >>> 0;
+        let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      }
+
+      function randRange(min, max) {
+        return min + random() * (max - min);
+      }
+
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function normalize3(x, y, z) {
+        const len = Math.hypot(x, y, z);
+        if (len < 1e-6) return [0, 1, 0];
+        return [x / len, y / len, z / len];
+      }
+
+      /**
+       * Pre-render every ASCII glyph for every color ramp into an offscreen sprite sheet
+       * so the main loop can draw 4,000+ softly glowing 3D characters at 60 FPS.
+       */
+      function buildAtlas() {
+        const theme = THEMES[themeKey];
+        atlasCanvas.width = ATLAS_CHARS.length * ATLAS_CELL;
+        atlasCanvas.height = ATLAS_ROWS * ATLAS_CELL;
+        atlasCtx.clearRect(0, 0, atlasCanvas.width, atlasCanvas.height);
+        atlasCtx.textAlign = 'center';
+        atlasCtx.textBaseline = 'middle';
+        atlasCtx.font = '700 17px "JetBrains Mono", ui-monospace, monospace';
+
+        // Update subtle title dot accent
+        statusDot.style.backgroundColor = theme.dotColor;
+        statusDot.style.boxShadow = theme.dotShadow;
+
+        function paintRow(rowIdx, color, blur) {
+          const cy = rowIdx * ATLAS_CELL + ATLAS_CELL * 0.52;
+          atlasCtx.fillStyle = color;
+          atlasCtx.shadowColor = color;
+          atlasCtx.shadowBlur = blur;
+          for (let ci = 0; ci < ATLAS_CHARS.length; ci++) {
+            const cx = ci * ATLAS_CELL + ATLAS_CELL * 0.5;
+            atlasCtx.fillText(ATLAS_CHARS[ci], cx, cy);
+          }
+        }
+
+        theme.foliage.forEach((col, i) => {
+          paintRow(ROW_FOLIAGE + i, col, i >= 8 ? 5.5 : (i >= 5 ? 3.2 : 1.0));
+        });
+        theme.bark.forEach((col, i) => {
+          paintRow(ROW_BARK + i, col, i >= 5 ? 2.5 : 0.8);
+        });
+        theme.ground.forEach((col, i) => {
+          paintRow(ROW_GROUND + i, col, i >= 4 ? 2.5 : 0.8);
+        });
+        theme.snow.forEach((col, i) => {
+          paintRow(ROW_SNOW + i, col, i >= 2 ? 4.5 : 1.5);
+        });
+
+        atlasCtx.shadowBlur = 0;
+      }
+
+      /**
+       * Create a single drifting 3D heavenly snow particle inside a cylinder around the tree.
+       */
+      function createSnow3D(randomY) {
+        const radius = Math.sqrt(random()) * 270;
+        const angle = random() * Math.PI * 2;
+        return {
+          x: Math.cos(angle) * radius,
+          y: randomY ? randRange(-5, 435) : randRange(405, 465),
+          z: Math.sin(angle) * radius,
+          vx: randRange(-6, 6),
+          vy: randRange(-26, -12),
+          vz: randRange(-5, 5),
+          swayFreq: randRange(0.7, 1.8),
+          swayAmp: randRange(5, 16),
+          phase: randRange(0, Math.PI * 2),
+          baseSize: randRange(5.2, 10.2),
+          ci: CHAR_INDEX[SNOW_CHARS[Math.floor(random() * SNOW_CHARS.length)]]
+        };
+      }
+
+      /**
+       * Build the entire 3D scene:
+       *  1. Undulating perspective ASCII ground with cast shadow under trunk
+       *  2. Flared 3D root buttresses
+       *  3. Extra-thick tapered 3D trunk, wide boughs, and tall upper leader branches
+       *  4. Multi-tiered billowing 3D foliage dome with directional light & AO shading
+       *  5. Abundant 3D snow & calm dim night sky stars (no cross sparkles)
+       */
+      function buildScene() {
+        resetRandom(20260419);
+        staticPoints = [];
+        const foliageLobes = [];
+        const lightDir = normalize3(-0.46, 0.78, 0.42);
+
+        // 1. Undulating circular ASCII ground floor
+        const groundRings = isCompact ? 15 : 20;
+        for (let ri = 1; ri <= groundRings; ri++) {
+          const r = 18 + (ri / groundRings) * 235;
+          const count = Math.floor(14 + ri * (isCompact ? 4.4 : 6.0));
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + randRange(-0.08, 0.08);
+            const rr = r + randRange(-6.5, 6.5);
+            const gx = Math.cos(ang) * rr;
+            const gz = Math.sin(ang) * rr;
+            const gy = Math.sin(rr * 0.045) * 1.4 - 1.5;
+
+            // Cast dark shadow directly underneath trunk & canopy, warm glow band outside roots
+            let shade = 0.0;
+            if (rr < 40) {
+              shade = randRange(0.05, 0.25);
+            } else if (rr < 130) {
+              const ringBell = 1 - Math.abs(rr - 78) / 56;
+              shade = 0.35 + Math.max(0, ringBell) * 0.56 + randRange(-0.1, 0.1);
+            } else {
+              shade = clamp(0.68 - (rr - 130) / 150 + randRange(-0.1, 0.1), 0.05, 0.65);
+            }
+            const step = Math.min(5, Math.floor(clamp(shade, 0, 0.99) * 6));
+            const ch = GROUND_CHARS[Math.floor(random() * GROUND_CHARS.length)];
+
+            staticPoints.push({
+              x: gx,
+              y: gy,
+              z: gz,
+              row: ROW_GROUND + step,
+              ci: CHAR_INDEX[ch],
+              size: randRange(6.2, 8.6),
+              growAt: clamp((rr / 250) * 0.18, 0, 0.22),
+              sway: 0,
+              kind: 0
+            });
+          }
+        }
+
+        // Helper: compute orthonormal basis perpendicular to a 3D direction
+        function makeBasis(dir) {
+          const ref = Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+          const ux = dir[1] * ref[2] - dir[2] * ref[1];
+          const uy = dir[2] * ref[0] - dir[0] * ref[2];
+          const uz = dir[0] * ref[1] - dir[1] * ref[0];
+          const u = normalize3(ux, uy, uz);
+          const vx = dir[1] * u[2] - dir[2] * u[1];
+          const vy = dir[2] * u[0] - dir[0] * u[2];
+          const vz = dir[0] * u[1] - dir[1] * u[0];
+          const v = normalize3(vx, vy, vz);
+          return [u, v];
+        }
+
+        /**
+         * Extrude a tapered 3D cylinder segment along an organic curved path,
+         * wrapping ASCII bark characters around its full 360° surface circumference.
+         */
+        function buildBranch3D(p0, dir0, length, rStart, rEnd, depth, maxDepth, growStart, elevBoost) {
+          const boost = elevBoost || 0;
+          const steps = Math.max(4, Math.floor(length / (depth === 0 ? 5.2 : 6.0)));
+          let cx = p0[0];
+          let cy = p0[1];
+          let cz = p0[2];
+          let dir = normalize3(dir0[0], dir0[1], dir0[2]);
+          const stepLen = length / steps;
+
+          // Gentle organic twist per branch segment
+          const curveX = randRange(-0.025, 0.025);
+          const curveZ = randRange(-0.025, 0.025);
+
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const r = rStart + (rEnd - rStart) * t;
+            const [u, v] = makeBasis(dir);
+            const circCount = Math.max(
+              depth === 0 ? 11 : 5,
+              Math.round(r * (isCompact ? 0.62 : 0.85))
+            );
+            const nodeGrow = clamp(growStart + t * (depth === 0 ? 0.22 : 0.14), 0, 0.60);
+            const swayFactor = clamp((cy / 280) * (cy / 280), 0, 1);
+
+            for (let k = 0; k < circCount; k++) {
+              const ang = (k / circCount) * Math.PI * 2 + s * 0.28;
+              const cosA = Math.cos(ang);
+              const sinA = Math.sin(ang);
+              const nx = u[0] * cosA + v[0] * sinA;
+              const ny = u[1] * cosA + v[1] * sinA;
+              const nz = u[2] * cosA + v[2] * sinA;
+
+              const bx = cx + nx * r;
+              const by = cy + ny * r;
+              const bz = cz + nz * r;
+
+              const ndl = clamp(nx * lightDir[0] + ny * lightDir[1] + nz * lightDir[2], 0, 1);
+              const heightBias = clamp(by / 220, 0, 1) * 0.2;
+              const shade = clamp(0.14 + ndl * 0.72 + heightBias + randRange(-0.08, 0.08), 0, 1);
+              const step = Math.min(7, Math.floor(shade * 7.99));
+              const ch = BARK_CHARS[Math.floor(random() * BARK_CHARS.length)];
+
+              staticPoints.push({
+                x: bx,
+                y: by,
+                z: bz,
+                row: ROW_BARK + step,
+                ci: CHAR_INDEX[ch],
+                size: depth === 0 ? randRange(7.4, 9.4) : randRange(6.2, 8.0),
+                growAt: nodeGrow,
+                sway: swayFactor * 0.25,
+                kind: 1
+              });
+            }
+
+            if (s < steps) {
+              cx += dir[0] * stepLen;
+              cy += dir[1] * stepLen;
+              cz += dir[2] * stepLen;
+              dir = normalize3(
+                dir[0] + curveX + randRange(-0.015, 0.015),
+                dir[1] + 0.012,
+                dir[2] + curveZ + randRange(-0.015, 0.015)
+              );
+            }
+          }
+
+          // Place lush 3D cloud lobe anchors at depth >= 2 endpoints
+          if (depth >= 2) {
+            foliageLobes.push({
+              x: cx,
+              y: cy + randRange(2, 10),
+              z: cz,
+              rx: randRange(36, 54) * (depth === maxDepth ? 1.0 : 0.85),
+              ry: randRange(22, 34),
+              rz: randRange(34, 50) * (depth === maxDepth ? 1.0 : 0.85),
+              growBase: clamp(0.28 + (cy / 320) * 0.28, 0.28, 0.60),
+              density: boost > 0 ? 1.15 : 0.85
+            });
+          }
+
+          if (depth >= maxDepth) return;
+
+          const childCount = depth === 0 ? 5 : (depth === 1 ? 3 : 2);
+          const nextGrow = clamp(growStart + (depth === 0 ? 0.22 : 0.14), 0, 0.60);
+
+          for (let c = 0; c < childCount; c++) {
+            let childDir;
+            if (depth === 0) {
+              const az = (c / childCount) * Math.PI * 2 + randRange(-0.22, 0.22);
+              const elev = randRange(0.32, 0.62);
+              childDir = normalize3(
+                Math.cos(az) * Math.cos(elev),
+                Math.sin(elev),
+                Math.sin(az) * Math.cos(elev)
+              );
+            } else {
+              const baseAz = Math.atan2(dir[2], dir[0]);
+              const az = baseAz + (c - (childCount - 1) * 0.5) * randRange(0.75, 1.15) + randRange(-0.2, 0.2);
+              const elev = clamp(randRange(0.18, 0.68) + boost, 0.18, 1.18);
+              childDir = normalize3(
+                Math.cos(az) * Math.cos(elev),
+                Math.sin(elev),
+                Math.sin(az) * Math.cos(elev)
+              );
+            }
+
+            const childLen = length * (depth === 0 ? randRange(0.68, 0.82) : randRange(0.62, 0.78));
+            const childR0 = Math.max(3.6, rEnd * randRange(0.66, 0.82));
+            const childR1 = Math.max(2.4, childR0 * 0.58);
+
+            buildBranch3D([cx, cy, cz], childDir, childLen, childR0, childR1, depth + 1, maxDepth, nextGrow, boost * 0.72);
+          }
+        }
+
+        // 2. Flared 3D root buttresses anchoring the super-thick trunk
+        const rootCount = 7;
+        for (let rIdx = 0; rIdx < rootCount; rIdx++) {
+          const az = (rIdx / rootCount) * Math.PI * 2 + randRange(-0.18, 0.18);
+          const rootLen = randRange(30, 44);
+          const steps = 6;
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const dist = 16 + t * rootLen;
+            const ry = (1 - t) * (1 - t) * 24 + 1.5;
+            const rad = 10.5 * (1 - t * 0.62);
+            const cx = Math.cos(az) * dist;
+            const cz = Math.sin(az) * dist;
+            const ringPts = 5;
+            for (let k = 0; k < ringPts; k++) {
+              const a = (k / ringPts) * Math.PI * 2;
+              const nx = Math.cos(a);
+              const ny = 0.65;
+              const nz = Math.sin(a);
+              const [nnx, nny, nnz] = normalize3(nx, ny, nz);
+              const ndl = clamp(nnx * lightDir[0] + nny * lightDir[1] + nnz * lightDir[2], 0, 1);
+              const step = Math.min(7, Math.floor((0.12 + ndl * 0.65) * 7.99));
+              const ch = BARK_CHARS[Math.floor(random() * BARK_CHARS.length)];
+              staticPoints.push({
+                x: cx + Math.cos(a) * rad,
+                y: ry + Math.sin(a) * rad * 0.55,
+                z: cz + Math.sin(a) * rad,
+                row: ROW_BARK + step,
+                ci: CHAR_INDEX[ch],
+                size: randRange(6.8, 8.8),
+                growAt: clamp(t * 0.10, 0, 0.14),
+                sway: 0,
+                kind: 1
+              });
+            }
+          }
+        }
+
+        // 3. Main super-thick trunk!
+        buildBranch3D([0, 0, 0], [0.02, 1.0, -0.02], 106, 25.5, 17.5, 0, 3, 0.0, 0.0);
+
+        // Tall central rising leader boughs so the upper half has real 3D supporting branches inside
+        buildBranch3D([-6, 98, 5], [-0.22, 0.96, 0.18], 82, 11.5, 7.0, 1, 3, 0.24, 0.36);
+        buildBranch3D([6, 98, -4], [0.24, 0.95, -0.16], 84, 11.2, 6.8, 1, 3, 0.24, 0.38);
+        buildBranch3D([0, 100, 0], [0.05, 0.99, 0.08], 96, 12.0, 6.5, 1, 3, 0.25, 0.48);
+
+        // Sculpt a multi-tiered billowing 3D crown dome so the upper half feels full and tall
+        const crownCenterY = 202;
+        const extraLobes = [
+          // Lower-mid front/back & flank fills
+          { x: -82, y: 174, z: 24, rx: 52, ry: 30, rz: 46, density: 1.0 },
+          { x: 84, y: 172, z: 20, rx: 52, ry: 30, rz: 46, density: 1.0 },
+          { x: -18, y: 164, z: 68, rx: 52, ry: 28, rz: 38, density: 1.0 },
+          { x: 18, y: 160, z: -66, rx: 54, ry: 28, rz: 38, density: 1.0 },
+
+          // Tier 1: Lush upper shoulders wrapping full 360° (y = 218..230)
+          { x: -72, y: 222, z: 32, rx: 58, ry: 34, rz: 50, density: 1.35 },
+          { x: 74, y: 220, z: 28, rx: 58, ry: 34, rz: 50, density: 1.35 },
+          { x: -64, y: 224, z: -44, rx: 56, ry: 34, rz: 48, density: 1.3 },
+          { x: 66, y: 222, z: -40, rx: 56, ry: 34, rz: 48, density: 1.3 },
+          { x: -4, y: 218, z: 64, rx: 58, ry: 34, rz: 44, density: 1.4 },
+          { x: 6, y: 220, z: -62, rx: 60, ry: 34, rz: 44, density: 1.35 },
+          { x: 0, y: 230, z: 0, rx: 66, ry: 36, rz: 56, density: 1.25 },
+
+          // Tier 2: Billowing rising upper dome (y = 254..266)
+          { x: -44, y: 256, z: 24, rx: 54, ry: 34, rz: 46, density: 1.5 },
+          { x: 46, y: 254, z: 20, rx: 54, ry: 34, rz: 46, density: 1.5 },
+          { x: -34, y: 258, z: -34, rx: 52, ry: 34, rz: 46, density: 1.45 },
+          { x: 36, y: 256, z: -30, rx: 52, ry: 34, rz: 46, density: 1.45 },
+          { x: 0, y: 266, z: 16, rx: 56, ry: 36, rz: 48, density: 1.55 },
+
+          // Tier 3: Proud sunlit apex crest & rounded peak puffs (y = 280..294 -> top ~328)
+          { x: -24, y: 282, z: 8, rx: 44, ry: 28, rz: 40, density: 1.55 },
+          { x: 26, y: 280, z: -6, rx: 44, ry: 28, rz: 40, density: 1.55 },
+          { x: 0, y: 294, z: 0, rx: 52, ry: 34, rz: 46, density: 1.8 }
+        ];
+        for (const el of extraLobes) {
+          foliageLobes.push({
+            ...el,
+            growBase: clamp(0.38 + ((el.y - 160) / 140) * 0.20, 0.36, 0.60)
+          });
+        }
+
+        // 4. Populate dense volumetric ASCII blossoms with true 3D normal + multi-lobe AO shading
+        const foliageCandidates = [];
+        const basePointsPerLobe = isCompact ? 42 : 54;
+
+        for (let lIdx = 0; lIdx < foliageLobes.length; lIdx++) {
+          const lobe = foliageLobes[lIdx];
+          const lobePoints = Math.round(basePointsPerLobe * (lobe.density || 1));
+          for (let i = 0; i < lobePoints; i++) {
+            // Uniform point on unit sphere
+            const u = random() * 2 - 1;
+            const phi = random() * Math.PI * 2;
+            const radXY = Math.sqrt(Math.max(0, 1 - u * u));
+            const dx = radXY * Math.cos(phi);
+            const dy = u;
+            const dz = radXY * Math.sin(phi);
+
+            // Concentrate glyphs near the outer shell for crisp 3D volume plus soft dark core
+            const isCore = random() < 0.22;
+            const shell = isCore ? randRange(0.45, 0.78) : randRange(0.84, 1.06);
+            const px = lobe.x + dx * lobe.rx * shell;
+            const py = lobe.y + dy * lobe.ry * shell;
+            const pz = lobe.z + dz * lobe.rz * shell;
+
+            // Keep lower inner trunk window open so thick shaded boughs peek beautifully through!
+            const trunkGap = Math.hypot(px, pz);
+            if (py < 136 && trunkGap < 38) continue;
+
+            // Blend local cloud-puff normal with global crown dome normal for unmistakable 3D form
+            const [gnx, gny, gnz] = normalize3(px, (py - crownCenterY) * 1.15, pz);
+            const [nx, ny, nz] = normalize3(
+              dx * 0.52 + gnx * 0.48,
+              dy * 0.52 + gny * 0.48,
+              dz * 0.52 + gnz * 0.48
+            );
+
+            foliageCandidates.push({
+              x: px,
+              y: py,
+              z: pz,
+              nx,
+              ny,
+              nz,
+              isCore,
+              lobeIdx: lIdx,
+              growAt: clamp(lobe.growBase + (isCore ? -0.04 : randRange(0.0, 0.22)), 0.28, 0.84)
+            });
+          }
+        }
+
+        // Shade each blossom point with key light, rim glow, and fast multi-lobe Ambient Occlusion
+        for (let i = 0; i < foliageCandidates.length; i++) {
+          const p = foliageCandidates[i];
+
+          // Estimate occlusion from neighboring upper/outer lobes
+          let occ = p.isCore ? 0.46 : 0.0;
+          for (let j = 0; j < foliageLobes.length; j++) {
+            if (j === p.lobeIdx) continue;
+            const nb = foliageLobes[j];
+            const ox = (p.x - nb.x) / nb.rx;
+            const oy = (p.y - nb.y) / nb.ry;
+            const oz = (p.z - nb.z) / nb.rz;
+            const d2 = ox * ox + oy * oy + oz * oz;
+            if (d2 < 0.85) {
+              occ += (0.85 - d2) * 0.16;
+            }
+          }
+          const ao = clamp(1.0 - occ, 0.20, 1.0);
+
+          const ndl = clamp(p.nx * lightDir[0] + p.ny * lightDir[1] + p.nz * lightDir[2], 0, 1);
+          const rim = Math.pow(clamp(1 - Math.abs(p.nz), 0, 1), 2.1) * clamp(p.ny + 0.35, 0, 1);
+          const heightNorm = clamp((p.y - 110) / 215, 0, 1);
+
+          // High dynamic range value curve gives that sculpted 3D look
+          let shade = 0.08 + ndl * 0.64 * ao + heightNorm * 0.28 * ao + rim * 0.55;
+          shade = clamp(shade + randRange(-0.07, 0.07), 0, 1);
+          const step = Math.min(11, Math.floor(Math.pow(shade, 0.92) * 11.99));
+
+          // Grade character visual weight to match illumination
+          let ch;
+          if (step >= 8) {
+            ch = FOLIAGE_BRIGHT[Math.floor(random() * FOLIAGE_BRIGHT.length)];
+          } else if (step >= 4) {
+            ch = FOLIAGE_MID[Math.floor(random() * FOLIAGE_MID.length)];
+          } else {
+            ch = FOLIAGE_DARK[Math.floor(random() * FOLIAGE_DARK.length)];
+          }
+
+          const sway = clamp(((p.y - 95) / 235) * ((p.y - 95) / 235), 0.08, 1.0);
+          staticPoints.push({
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            row: ROW_FOLIAGE + step,
+            ci: CHAR_INDEX[ch],
+            size: p.isCore ? randRange(7.4, 9.2) : randRange(6.8, 9.0),
+            growAt: p.growAt,
+            sway,
+            kind: 2
+          });
+        }
+
+        // 5. Abundant 3D heavenly snow
+        const snowCount = isCompact ? 340 : 560;
+        snowParticles = [];
+        for (let i = 0; i < snowCount; i++) {
+          snowParticles.push(createSnow3D(true));
+        }
+
+        // 6. Calm deep night background stars (steady subtle dots — no flashing cross sparkles)
+        const starCount = isCompact ? 80 : 140;
+        stars = [];
+        for (let i = 0; i < starCount; i++) {
+          stars.push({
+            nx: random(),
+            ny: random() * 0.78,
+            r: randRange(0.5, 1.3),
+            alpha: randRange(0.14, 0.45)
+          });
+        }
+      }
+
+      /**
+       * Spawn a shooting star streaking diagonally across the upper night sky.
+       */
+      function spawnMeteor() {
+        const fromLeft = Math.random() < 0.65;
+        const startX = fromLeft ? width * (0.04 + Math.random() * 0.36) : width * (0.60 + Math.random() * 0.36);
+        const startY = height * (0.04 + Math.random() * 0.22);
+        const dir = fromLeft ? 1 : -1;
+        const speed = Math.max(width, height) * (0.58 + Math.random() * 0.16);
+        const angle = (0.34 + Math.random() * 0.16); // gentle diagonal downward arc
+
+        activeMeteor = {
+          x: startX,
+          y: startY,
+          vx: Math.cos(angle) * speed * dir,
+          vy: Math.sin(angle) * speed,
+          life: 0,
+          maxLife: 1.05 + Math.random() * 0.28,
+          trail: []
+        };
+      }
+
+      /**
+       * Update & render the 10-second shooting star, its glowing tail, and trailing ASCII embers.
+       */
+      function updateAndDrawMeteor(dt, theme) {
+        if (!activeMeteor) {
+          meteorTimer -= dt;
+          if (meteorTimer <= 0) {
+            spawnMeteor();
+            meteorTimer = METEOR_INTERVAL;
+          }
+        } else {
+          const m = activeMeteor;
+          m.life += dt;
+          m.x += m.vx * dt;
+          m.y += m.vy * dt;
+          m.trail.push({ x: m.x, y: m.y });
+          if (m.trail.length > 28) m.trail.shift();
+
+          // Occasionally drop faint ASCII ember characters behind the meteor
+          if (Math.random() < 0.55) {
+            meteorEmbers.push({
+              x: m.x + (Math.random() - 0.5) * 6,
+              y: m.y + (Math.random() - 0.5) * 6,
+              vx: -m.vx * 0.04 + (Math.random() - 0.5) * 18,
+              vy: 14 + Math.random() * 20,
+              life: 0,
+              maxLife: 0.45 + Math.random() * 0.45,
+              ch: METEOR_CHARS[Math.floor(Math.random() * METEOR_CHARS.length)]
+            });
+          }
+
+          const progress = m.life / m.maxLife;
+          const fade = progress < 0.18
+            ? progress / 0.18
+            : clamp(1 - (progress - 0.18) / 0.82, 0, 1);
+
+          if (m.trail.length >= 2) {
+            const tailStart = m.trail[0];
+            const tailGrad = ctx.createLinearGradient(tailStart.x, tailStart.y, m.x, m.y);
+            tailGrad.addColorStop(0, `rgba(${theme.meteorColor}, 0)`);
+            tailGrad.addColorStop(0.65, `rgba(${theme.meteorColor}, ${(0.42 * fade).toFixed(3)})`);
+            tailGrad.addColorStop(1, `rgba(255, 255, 255, ${(0.95 * fade).toFixed(3)})`);
+
+            ctx.save();
+            ctx.lineCap = 'round';
+            // Outer soft glow streak
+            ctx.strokeStyle = tailGrad;
+            ctx.lineWidth = isCompact ? 5.5 : 7.0;
+            ctx.globalAlpha = 0.35;
+            ctx.beginPath();
+            ctx.moveTo(tailStart.x, tailStart.y);
+            ctx.lineTo(m.x, m.y);
+            ctx.stroke();
+
+            // Crisp luminous core streak
+            ctx.lineWidth = isCompact ? 1.8 : 2.3;
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.moveTo(tailStart.x, tailStart.y);
+            ctx.lineTo(m.x, m.y);
+            ctx.stroke();
+
+            // Soft circular meteor head glow (no cross flare)
+            const headR = isCompact ? 9 : 12;
+            const headGrad = ctx.createRadialGradient(m.x, m.y, 0.5, m.x, m.y, headR);
+            headGrad.addColorStop(0, `rgba(255, 255, 255, ${fade.toFixed(3)})`);
+            headGrad.addColorStop(0.35, `rgba(${theme.meteorColor}, ${(0.72 * fade).toFixed(3)})`);
+            headGrad.addColorStop(1, `rgba(${theme.meteorColor}, 0)`);
+            ctx.fillStyle = headGrad;
+            ctx.beginPath();
+            ctx.arc(m.x, m.y, headR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          if (m.life >= m.maxLife || m.x < -80 || m.x > width + 80 || m.y > height + 80) {
+            activeMeteor = null;
+          }
+        }
+
+        // Draw decaying ASCII embers
+        if (meteorEmbers.length > 0) {
+          ctx.save();
+          ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (let i = meteorEmbers.length - 1; i >= 0; i--) {
+            const em = meteorEmbers[i];
+            em.life += dt;
+            if (em.life >= em.maxLife) {
+              meteorEmbers.splice(i, 1);
+              continue;
+            }
+            em.x += em.vx * dt;
+            em.y += em.vy * dt;
+            const a = clamp(1 - em.life / em.maxLife, 0, 1) * 0.72;
+            ctx.fillStyle = `rgba(${theme.meteorColor}, ${a.toFixed(3)})`;
+            ctx.fillText(em.ch, em.x, em.y);
+          }
+          ctx.restore();
+        }
+
+        // Update HUD countdown badge only when text changes
+        const nextHud = activeMeteor
+          ? '☄ 流星劃過中'
+          : `☄ 流星 ${Math.max(1, Math.ceil(meteorTimer))}s`;
+        if (nextHud !== lastHudText) {
+          meteorHud.textContent = nextHud;
+          lastHudText = nextHud;
+        }
+      }
+
+      /**
+       * Keep canvas resolution razor-sharp across screen resizes & DPR changes.
+       */
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        isCompact = width < 640;
+        buildScene();
+      }
+
+      /**
+       * Main animation loop with 3D perspective projection, back-to-front Z-sorting,
+       * heavenly snow drift, soft night background, and 10-second shooting star.
+       */
+      function animate(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const dt = Math.min(0.05, Math.max(0.001, (timestamp - lastTimestamp) / 1000));
+        lastTimestamp = timestamp;
+        time += dt;
+
+        const theme = THEMES[themeKey];
+
+        // Smooth growth timeline from ground -> thick trunk -> billowing canopy
+        if (growthProgress < 1) {
+          growthProgress = Math.min(1, growthProgress + dt * 0.30);
+        }
+
+        // Gentle auto-orbit after user finishes dragging
+        if (!isDragging) {
+          dragIdleTime += dt;
+          if (autoOrbit && dragIdleTime > 1.6) {
+            targetYaw += dt * 0.16;
+          }
+        }
+
+        // Smoothly interpolate camera angles, zoom, and interactive breeze impulse
+        const smooth = Math.min(1, dt * 6.5);
+        yaw += (targetYaw - yaw) * smooth;
+        pitch += (targetPitch - pitch) * smooth;
+        zoom += (targetZoom - zoom) * smooth;
+        pointerWind *= Math.pow(0.18, dt);
+
+        // Deep night sky radial gradient backdrop
+        const bgGrad = ctx.createRadialGradient(
+          width * 0.5, height * 0.44, Math.min(width, height) * 0.05,
+          width * 0.5, height * 0.5, Math.max(width, height) * 0.78
+        );
+        bgGrad.addColorStop(0, theme.bgCenter);
+        bgGrad.addColorStop(1, theme.bgEdge);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        // Calm steady background pinpoints (no flashing cross sparkles)
+        ctx.fillStyle = '#fff5fa';
+        for (let i = 0; i < stars.length; i++) {
+          const st = stars[i];
+          ctx.globalAlpha = st.alpha;
+          ctx.fillRect(st.nx * width, st.ny * height, st.r, st.r);
+        }
+        ctx.globalAlpha = 1;
+
+        // Shooting star streaking across the upper night sky strictly every 10s
+        updateAndDrawMeteor(dt, theme);
+
+        // Camera projection metrics (framed for the taller upper crown + open meteor sky)
+        const centerX = width * 0.5;
+        const centerY = height * 0.54;
+        const pivotY = 160;
+        const camDist = 670 / zoom;
+        const fov = Math.min(width * 1.48, height * 1.14);
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const cosP = Math.cos(pitch);
+        const sinP = Math.sin(pitch);
+
+        // Soft glowing canopy volume backdrop following tree growth
+        if (growthProgress > 0.35) {
+          const auraAlpha = clamp((growthProgress - 0.35) / 0.55, 0, 1);
+          const auraR = Math.min(width, height) * 0.39 * zoom;
+          const auraY = centerY - 65 * (fov / camDist);
+          const auraGrad = ctx.createRadialGradient(
+            centerX, auraY, auraR * 0.08,
+            centerX, auraY, auraR
+          );
+          auraGrad.addColorStop(0, theme.auraColor);
+          auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = auraAlpha;
+          ctx.fillStyle = auraGrad;
+          ctx.beginPath();
+          ctx.arc(centerX, auraY, auraR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+
+        const breezeStrength = breezeMultipliers[breezeMode];
+        const baseWind = (Math.sin(time * 0.72) * 0.7 + Math.sin(time * 1.45) * 0.3) * 8.5 * breezeStrength + pointerWind * 20;
+
+        // Reset pooled render queue length without allocating new arrays
+        let qLen = 0;
+
+        // Project static 3D tree + ground points
+        const totalStatic = staticPoints.length;
+        for (let i = 0; i < totalStatic; i++) {
+          const pt = staticPoints[i];
+          if (growthProgress < pt.growAt) continue;
+
+          // Gentle wind sway strongest in upper outer foliage
+          let px = pt.x;
+          let py = pt.y;
+          let pz = pt.z;
+          if (pt.sway > 0) {
+            const wave = Math.sin(time * 1.05 + px * 0.02 + pz * 0.02) * 2.2 * breezeStrength;
+            px += (baseWind + wave) * pt.sway;
+            py += Math.cos(time * 1.2 + px * 0.025) * 0.7 * pt.sway;
+          }
+
+          // World -> Camera space rotation
+          const x1 = px * cosY + pz * sinY;
+          const z1 = -px * sinY + pz * cosY;
+          const dy = py - pivotY;
+          const y2 = dy * cosP - z1 * sinP;
+          const z2 = dy * sinP + z1 * cosP;
+
+          const depth = camDist - z2;
+          if (depth < 65) continue;
+
+          const persp = fov / depth;
+          const sx = centerX + x1 * persp;
+          const sy = centerY - y2 * persp;
+
+          // Frustum cull outside viewport
+          if (sx < -24 || sx > width + 24 || sy < -24 || sy > height + 24) continue;
+
+          const growAlpha = Math.min(1, (growthProgress - pt.growAt) / 0.14);
+          // Atmospheric depth cue: closer points crisp & bright, rear hemisphere softly dimmer
+          const depthCue = clamp(1.16 - depth / (camDist * 1.52), 0.38, 1.05);
+          const alpha = growAlpha * depthCue * (pt.kind === 0 ? 0.92 : 0.98);
+
+          // Subtle dynamic shift in brightness for 3D cylindrical relief while rotating
+          let row = pt.row;
+          if (pt.kind === 2 && depthCue < 0.68 && row > ROW_FOLIAGE + 1) {
+            row -= 1;
+          }
+
+          let item = renderQueue[qLen];
+          if (!item) {
+            item = {};
+            renderQueue[qLen] = item;
+          }
+          item.depth = depth;
+          item.sx = sx;
+          item.sy = sy;
+          item.size = pt.size * persp;
+          item.ci = pt.ci;
+          item.row = row;
+          item.alpha = alpha;
+          qLen++;
+        }
+
+        // Update & project abundant 3D heavenly snow particles
+        const snowLimit = heavySnow ? snowParticles.length : Math.floor(snowParticles.length * 0.32);
+        for (let i = 0; i < snowLimit; i++) {
+          const sn = snowParticles[i];
+          sn.x += (sn.vx + baseWind * 0.45 + Math.sin(time * sn.swayFreq + sn.phase) * sn.swayAmp) * dt;
+          sn.y += sn.vy * dt;
+          sn.z += (sn.vz + Math.cos(time * sn.swayFreq * 0.8 + sn.phase) * sn.swayAmp * 0.5) * dt;
+
+          // Respawn above canopy once snow reaches the ground
+          if (sn.y < -12) {
+            snowParticles[i] = createSnow3D(false);
+            continue;
+          }
+          if (sn.x > 290) sn.x = -290;
+          if (sn.x < -290) sn.x = 290;
+          if (sn.z > 290) sn.z = -290;
+          if (sn.z < -290) sn.z = 290;
+
+          const x1 = sn.x * cosY + sn.z * sinY;
+          const z1 = -sn.x * sinY + sn.z * cosY;
+          const dy = sn.y - pivotY;
+          const y2 = dy * cosP - z1 * sinP;
+          const z2 = dy * sinP + z1 * cosP;
+
+          const depth = camDist - z2;
+          if (depth < 75) continue;
+
+          const persp = fov / depth;
+          const sx = centerX + x1 * persp;
+          const sy = centerY - y2 * persp;
+          if (sx < -24 || sx > width + 24 || sy < -24 || sy > height + 24) continue;
+
+          const depthCue = clamp(1.22 - depth / (camDist * 1.48), 0.25, 1.0);
+          const shadeIdx = Math.min(3, Math.floor(depthCue * 3.8));
+
+          let item = renderQueue[qLen];
+          if (!item) {
+            item = {};
+            renderQueue[qLen] = item;
+          }
+          item.depth = depth;
+          item.sx = sx;
+          item.sy = sy;
+          item.size = sn.baseSize * persp;
+          item.ci = sn.ci;
+          item.row = ROW_SNOW + shadeIdx;
+          item.alpha = clamp(depthCue * 0.92, 0.2, 0.95);
+          qLen++;
+        }
+
+        // Trim stale pool tail reference and sort strictly back-to-front (Painter's Algorithm)
+        renderQueue.length = qLen;
+        renderQueue.sort((a, b) => b.depth - a.depth);
+
+        // Draw all projected ASCII sprites from the pre-baked glowing atlas
+        for (let i = 0; i < qLen; i++) {
+          const it = renderQueue[i];
+          const drawSize = it.size * 1.38;
+          ctx.globalAlpha = it.alpha;
+          ctx.drawImage(
+            atlasCanvas,
+            it.ci * ATLAS_CELL,
+            it.row * ATLAS_CELL,
+            ATLAS_CELL,
+            ATLAS_CELL,
+            it.sx - drawSize * 0.5,
+            it.sy - drawSize * 0.5,
+            drawSize,
+            drawSize
+          );
+        }
+
+        ctx.globalAlpha = 1;
+        requestAnimationFrame(animate);
+      }
+
+      // Interactive pointer/touch 3D orbit, pinch-to-zoom & gentle wind impulse
+      canvas.addEventListener('pointerdown', (e) => {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (activePointers.size === 1) {
+          isDragging = true;
+          dragLastX = e.clientX;
+          dragLastY = e.clientY;
+          dragIdleTime = 0;
+        } else if (activePointers.size === 2) {
+          const pts = Array.from(activePointers.values());
+          prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        }
+        if (canvas.setPointerCapture) {
+          try {
+            canvas.setPointerCapture(e.pointerId);
+          } catch (_) {
+            // Ignore synthetic pointers that cannot be captured
+          }
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!activePointers.has(e.pointerId)) return;
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (activePointers.size === 2) {
+          const pts = Array.from(activePointers.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          if (prevPinchDist && dist > 10) {
+            targetZoom = clamp(targetZoom * (dist / prevPinchDist), 0.72, 1.55);
+          }
+          prevPinchDist = dist;
+          dragIdleTime = 0;
+          return;
+        }
+
+        if (!isDragging) return;
+        const dx = e.clientX - dragLastX;
+        const dy = e.clientY - dragLastY;
+        dragLastX = e.clientX;
+        dragLastY = e.clientY;
+
+        targetYaw += dx * 0.0095;
+        targetPitch = clamp(targetPitch + dy * 0.0055, -0.22, 0.42);
+        pointerWind = clamp(pointerWind + (dx / Math.max(1, width)) * 12, -2.2, 2.2);
+        dragIdleTime = 0;
+      });
+
+      function endDrag(e) {
+        if (e && activePointers.has(e.pointerId)) {
+          activePointers.delete(e.pointerId);
+        } else {
+          activePointers.clear();
+        }
+        if (activePointers.size < 2) {
+          prevPinchDist = null;
+        }
+        if (activePointers.size === 0) {
+          isDragging = false;
+        } else {
+          const remaining = Array.from(activePointers.values())[0];
+          dragLastX = remaining.x;
+          dragLastY = remaining.y;
+        }
+      }
+      canvas.addEventListener('pointerup', endDrag);
+      canvas.addEventListener('pointercancel', endDrag);
+      canvas.addEventListener('pointerleave', endDrag);
+
+      // Smooth wheel zoom for inspecting 3D trunk/foliage depth up close
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        targetZoom = clamp(targetZoom - e.deltaY * 0.0008, 0.72, 1.55);
+      }, { passive: false });
+
+      // UI Button Controls
+      replayBtn.addEventListener('click', () => {
+        growthProgress = 0;
+      });
+
+      orbitBtn.addEventListener('click', () => {
+        autoOrbit = !autoOrbit;
+        orbitBtn.textContent = `旋轉: ${autoOrbit ? '開' : '關'}`;
+      });
+
+      snowBtn.addEventListener('click', () => {
+        heavySnow = !heavySnow;
+        snowBtn.textContent = `雪量: ${heavySnow ? '多' : '少'}`;
+      });
+
+      breezeBtn.addEventListener('click', () => {
+        breezeMode = (breezeMode + 1) % breezeLabels.length;
+        breezeBtn.textContent = `微風: ${breezeLabels[breezeMode]}`;
+      });
+
+      themeBtn.addEventListener('click', () => {
+        themeKey = themeKey === 'sakura' ? 'gold' : 'sakura';
+        themeBtn.textContent = `色調: ${THEMES[themeKey].label}`;
+        buildAtlas();
+      });
+
+      // Boot safely after window load
+      window.addEventListener('resize', resize);
+      window.onload = function () {
+        try {
+          buildAtlas();
+          resize();
+          requestAnimationFrame(animate);
+        } catch (err) {
+          console.error('Failed to initialize 3D ASCII Sakura scene:', err);
+        }
+      };
+    })();
+  </script>
+</body>
+</html>
